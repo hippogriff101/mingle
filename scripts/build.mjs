@@ -43,6 +43,57 @@ async function brandExe(file) {
   fs.writeFileSync(file, Buffer.from(exe.generate()));
 }
 
+// Signs the app with a Developer ID and hardened runtime when MINGLE_CODESIGN_IDENTITY is set,
+// otherwise ad hoc so Apple Silicon will run it.
+function signMac(bundle) {
+  const identity = process.env.MINGLE_CODESIGN_IDENTITY;
+  if (!identity) {
+    // Editing the bundle breaks its signature, and Apple Silicon refuses unsigned code.
+    execFileSync('codesign', ['--force', '--deep', '--sign', '-', bundle]);
+    return;
+  }
+  const entitlements = path.join(root, 'scripts/entitlements.plist');
+  const base = ['--force', '--timestamp', '--options', 'runtime', '--sign', identity];
+  if (process.env.MINGLE_CODESIGN_KEYCHAIN) base.push('--keychain', process.env.MINGLE_CODESIGN_KEYCHAIN);
+  const sign = (target, extra = []) => execFileSync('codesign', [...base, ...extra, target], { stdio: 'inherit' });
+  const frameworks = path.join(bundle, 'Contents/Frameworks');
+  for (const name of fs.readdirSync(frameworks)) {
+    if (name.endsWith('.app')) sign(path.join(frameworks, name), ['--entitlements', entitlements]);
+  }
+  for (const name of fs.readdirSync(frameworks)) {
+    if (!name.endsWith('.framework')) continue;
+    const framework = path.join(frameworks, name);
+    for (const folder of ['Helpers', 'Libraries']) {
+      const nested = path.join(framework, 'Versions/A', folder);
+      if (!fs.existsSync(nested)) continue;
+      for (const file of fs.readdirSync(nested)) {
+        if (folder === 'Helpers' || file.endsWith('.dylib')) sign(path.join(nested, file));
+      }
+    }
+    sign(framework);
+  }
+  sign(bundle, ['--entitlements', entitlements]);
+  execFileSync('codesign', ['--verify', '--deep', '--strict', '--verbose=2', bundle], { stdio: 'inherit' });
+}
+
+function notaryCredentials() {
+  if (process.env.MINGLE_NOTARY_KEY_PATH)
+    return ['--key', process.env.MINGLE_NOTARY_KEY_PATH, '--key-id', process.env.MINGLE_NOTARY_KEY_ID, '--issuer', process.env.MINGLE_NOTARY_ISSUER];
+  if (process.env.MINGLE_NOTARY_APPLE_ID)
+    return ['--apple-id', process.env.MINGLE_NOTARY_APPLE_ID, '--team-id', process.env.MINGLE_NOTARY_TEAM_ID, '--password', process.env.MINGLE_NOTARY_PASSWORD];
+  return null;
+}
+
+// Submits a signed file to Apple, then staples the ticket to `staple` (the file itself, or an app after submitting its zip).
+function notarize(file, staple) {
+  const credentials = process.env.MINGLE_CODESIGN_IDENTITY && notaryCredentials();
+  if (!credentials) return false;
+  console.log(`[mingle] notarising ${path.basename(file)} (this can take a few minutes)...`);
+  execFileSync('xcrun', ['notarytool', 'submit', file, ...credentials, '--wait'], { stdio: 'inherit' });
+  if (staple) execFileSync('xcrun', ['stapler', 'staple', staple], { stdio: 'inherit' });
+  return true;
+}
+
 let resources;
 let binary;
 if (process.platform === 'darwin') {
@@ -77,10 +128,7 @@ fs.mkdirSync(app, { recursive: true });
 fs.cpSync(path.join(root, 'src'), app, { recursive: true });
 fs.writeFileSync(path.join(app, 'package.json'), JSON.stringify({ name: NAME, version, main: 'main.cjs' }));
 
-if (process.platform === 'darwin') {
-  // Editing the bundle breaks its signature, and Apple Silicon refuses unsigned code.
-  execFileSync('codesign', ['--force', '--deep', '--sign', '-', path.join(outDir, `${NAME}.app`)]);
-}
+if (process.platform === 'darwin') signMac(path.join(outDir, `${NAME}.app`));
 console.log(`Built ${binary}`);
 
 if (installer) {
@@ -94,9 +142,25 @@ if (installer) {
     console.log(`Built ${out}`);
   } else if (process.platform === 'darwin') {
     const out = path.join(release, `Mingle-${version}-${process.arch}.dmg`);
-    fs.renameSync(path.join(outDir, `${NAME}.app`), path.join(outDir, 'Mingle.app'));
+    const finalApp = path.join(outDir, 'Mingle.app');
+    fs.renameSync(path.join(outDir, `${NAME}.app`), finalApp);
+    if (process.env.MINGLE_CODESIGN_IDENTITY && notaryCredentials()) {
+      const zip = path.join(os.tmpdir(), `mingle-notarize-${process.pid}.zip`);
+      execFileSync('ditto', ['-c', '-k', '--keepParent', finalApp, zip]);
+      try {
+        notarize(zip, finalApp);
+      } finally {
+        fs.rmSync(zip, { force: true });
+      }
+    }
     fs.symlinkSync('/Applications', path.join(outDir, 'Applications'));
     execFileSync('hdiutil', ['create', '-volname', 'Mingle', '-srcfolder', outDir, '-format', 'UDZO', '-ov', out], { stdio: 'inherit' });
+    if (process.env.MINGLE_CODESIGN_IDENTITY) {
+      const base = ['--force', '--timestamp', '--sign', process.env.MINGLE_CODESIGN_IDENTITY];
+      if (process.env.MINGLE_CODESIGN_KEYCHAIN) base.push('--keychain', process.env.MINGLE_CODESIGN_KEYCHAIN);
+      execFileSync('codesign', [...base, out], { stdio: 'inherit' });
+      notarize(out, out);
+    }
     console.log(`Built ${out}`);
   } else throw new Error('Installers can only be made on Windows and Mac');
 }

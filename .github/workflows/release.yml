@@ -37,6 +37,15 @@ jobs:
   mac:
     runs-on: macos-latest
     timeout-minutes: 20
+    env:
+      MACOS_SIGNING_CERTIFICATE: ${{ secrets.MACOS_SIGNING_CERTIFICATE }}
+      MACOS_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_SIGNING_CERTIFICATE_PASSWORD }}
+      MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+      MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+      MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+      MACOS_NOTARY_APPLE_ID: ${{ secrets.MACOS_NOTARY_APPLE_ID }}
+      MACOS_NOTARY_APPLE_ID_PASSWORD: ${{ secrets.MACOS_NOTARY_APPLE_ID_PASSWORD }}
+      MACOS_NOTARY_TEAM_ID: ${{ secrets.MACOS_NOTARY_TEAM_ID }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -44,7 +53,43 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - name: Set up Mac signing
+        if: env.MACOS_SIGNING_CERTIFICATE != ''
+        shell: bash
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/mingle-signing.keychain-db"
+          PASSWORD="$(openssl rand -base64 24)"
+          security create-keychain -p "$PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$PASSWORD" "$KEYCHAIN"
+          node -e "require('fs').writeFileSync(process.argv[1], Buffer.from(process.env.MACOS_SIGNING_CERTIFICATE, 'base64'))" "$RUNNER_TEMP/mingle-signing.p12"
+          security import "$RUNNER_TEMP/mingle-signing.p12" -k "$KEYCHAIN" -P "$MACOS_SIGNING_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$PASSWORD" "$KEYCHAIN"
+          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN" | awk -F'"' '/Developer ID Application/ { print $2; exit }')"
+          if [ -z "$IDENTITY" ]; then echo "No Developer ID Application identity in MACOS_SIGNING_CERTIFICATE" >&2; exit 1; fi
+          echo "MINGLE_CODESIGN_KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
+          echo "MINGLE_CODESIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+          if [ -n "$MACOS_NOTARY_KEY" ]; then
+            node -e "require('fs').writeFileSync(process.argv[1], process.env.MACOS_NOTARY_KEY)" "$RUNNER_TEMP/mingle-notary.p8"
+            echo "MINGLE_NOTARY_KEY_PATH=$RUNNER_TEMP/mingle-notary.p8" >> "$GITHUB_ENV"
+            echo "MINGLE_NOTARY_KEY_ID=$MACOS_NOTARY_KEY_ID" >> "$GITHUB_ENV"
+            echo "MINGLE_NOTARY_ISSUER=$MACOS_NOTARY_ISSUER_ID" >> "$GITHUB_ENV"
+          elif [ -n "$MACOS_NOTARY_APPLE_ID" ]; then
+            echo "MINGLE_NOTARY_APPLE_ID=$MACOS_NOTARY_APPLE_ID" >> "$GITHUB_ENV"
+            echo "MINGLE_NOTARY_TEAM_ID=$MACOS_NOTARY_TEAM_ID" >> "$GITHUB_ENV"
+            echo "MINGLE_NOTARY_PASSWORD=$MACOS_NOTARY_APPLE_ID_PASSWORD" >> "$GITHUB_ENV"
+          fi
       - run: npm run installer
+      - name: Check the Mac build is signed
+        shell: bash
+        run: |
+          if [ -z "$MINGLE_CODESIGN_IDENTITY" ]; then echo 'Signing secrets are not set; skipping the signing check.'; exit 0; fi
+          codesign --verify --deep --strict --verbose=2 out-installer/Mingle.app
+          codesign -dv --verbose=2 out-installer/Mingle.app 2>&1 | grep 'Authority=Developer ID Application'
+          if [ -n "$MINGLE_NOTARY_KEY_PATH" ] || [ -n "$MINGLE_NOTARY_APPLE_ID" ]; then xcrun stapler validate out-release/Mingle-*.dmg; fi
+      - name: Remove the signing keychain
+        if: always() && env.MACOS_SIGNING_CERTIFICATE != ''
+        run: security delete-keychain "$RUNNER_TEMP/mingle-signing.keychain-db" || true
       - name: Install with the command from the README and check it
         run: |
           sh scripts/fetch-signal.sh /Applications

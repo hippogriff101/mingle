@@ -25,7 +25,7 @@ Mingle runs the Signal you already have installed inside its own app, and never 
    ```
 3. Mingle opens. Scan the code with your phone to link it as a new device. Your chats in the official app stay separate.
 
-The commands don't need admin rights. They download the [latest release](https://github.com/hippogriff101/mingle/releases/latest), check it and install it. You can also download it from there yourself, but Mingle isn't signed yet, so your computer will warn you about an unknown publisher.
+The commands don't need admin rights. They download the [latest release](https://github.com/hippogriff101/mingle/releases/latest), check it and install it. You can also download it from there yourself. If your computer warns about an unknown publisher, the build isn't signed or notarised yet.
 
 ## Updates
 
@@ -99,6 +99,19 @@ npm start
 | `npx electron scripts/make-icons.cjs` | Redraws the logo files |
 
 On Windows, Mingle also adds a Start menu shortcut and two registry entries under `HKCU\Software\Classes`: `AppUserModelId\dev.mingle.app` for its name and icon, and `mingle` so that clicking a notification opens Mingle.
+
+### Code signing (macOS)
+
+Mac builds are signed with a Developer ID and notarised when the signing secrets are set. Otherwise they are signed ad hoc.
+
+| Secret | What it is |
+| --- | --- |
+| `MACOS_SIGNING_CERTIFICATE` | Base64 of a Developer ID Application certificate and private key exported as a `.p12` (`base64 -i cert.p12`) |
+| `MACOS_SIGNING_CERTIFICATE_PASSWORD` | The password for that `.p12` |
+| `MACOS_NOTARY_KEY_ID`, `MACOS_NOTARY_ISSUER_ID`, `MACOS_NOTARY_KEY` | App Store Connect API key ID, issuer ID and the `.p8` key contents for `notarytool` |
+| `MACOS_NOTARY_APPLE_ID`, `MACOS_NOTARY_APPLE_ID_PASSWORD`, `MACOS_NOTARY_TEAM_ID` | Alternatively, an Apple ID, app-specific password and team ID for `notarytool` |
+
+To sign a local build, unlock a keychain with a Developer ID Application certificate in it and set `MINGLE_CODESIGN_IDENTITY` to the identity's name (`security find-identity -v -p codesigning`), plus `MINGLE_NOTARY_KEY_PATH`/`MINGLE_NOTARY_KEY_ID`/`MINGLE_NOTARY_ISSUER` or `MINGLE_NOTARY_APPLE_ID`/`MINGLE_NOTARY_PASSWORD`/`MINGLE_NOTARY_TEAM_ID` to notarise. `npm run build` signs without notarising; `npm run installer` signs, notarises and staples the app and the DMG.
 
 ## Credits
 
