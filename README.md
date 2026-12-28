@@ -100,6 +100,10 @@ npm start
 
 On Windows, Mingle also adds a Start menu shortcut and two registry entries under `HKCU\Software\Classes`: `AppUserModelId\dev.mingle.app` for its name and icon, and `mingle` so that clicking a notification opens Mingle.
 
+## AI Declaration
+
+[Claude Code](https://claude.com/claude-code) was used heavily to develop this project to porovide a fast way to build something like this.
+
 ## Credits
 
 - **[Slick](https://github.com/3kh0/slick)** by [3kh0](https://github.com/3kh0) is the inspiration for Mingle.
