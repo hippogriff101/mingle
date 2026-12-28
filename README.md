@@ -105,5 +105,6 @@ On Windows, Mingle also adds a Start menu shortcut and two registry entries unde
 - **[Slick](https://github.com/3kh0/slick)** by [3kh0](https://github.com/3kh0) is the inspiration for Mingle.
 - **[Jacob Navaratne](https://github.com/JacobNavaratne)** helped with development and tested Mingle on Mac.
 - **[Signal Desktop](https://github.com/signalapp/Signal-Desktop)** is made by Signal.
+- **[Claude Code](https://claude.com/claude-code)** by Anthropic helped write the code.
 
 Mingle is made by [Freddie Yershon](https://github.com/hippogriff101) and licensed under [AGPL-3.0](LICENSE).
